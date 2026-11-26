@@ -1,0 +1,49 @@
+name: CLI Release
+
+# Builds the command-line interface and publishes it as a GitHub release.
+# Push a tag such as cli-v0.1.0; the release gets the jar and its SHA-256.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - 'cli-v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - name: Build and test
+        working-directory: ./server
+        run: sh ./mvnw --batch-mode verify -pl delphilint-cli -am "-Drevision=$(git rev-parse --short HEAD)"
+      - name: Collect jar and checksum
+        id: dist
+        run: |
+          version="${GITHUB_REF_NAME#cli-v}"
+          mkdir dist
+          jar=$(ls server/delphilint-cli/target/delphilint-cli-*.jar | grep -v -- '-without-dependencies')
+          name="delphilint-cli-${version}.jar"
+          cp "$jar" "dist/${name}"
+          (cd dist && sha256sum "${name}" > "${name}.sha256")
+          cat "dist/${name}.sha256"
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/${{ steps.dist.outputs.name }}" "dist/${{ steps.dist.outputs.name }}.sha256" \
+            --title "DelphiLint CLI ${GITHUB_REF_NAME#cli-v}" \
+            --notes "Command-line interface for headless DelphiLint analysis. Requires Java 17 or later. Usage: java -jar ${{ steps.dist.outputs.name }} --help. Built from ${GITHUB_SHA}; see docs/cli-design.md." \
+            --verify-tag
